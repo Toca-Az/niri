@@ -153,20 +153,7 @@ impl Winit {
                     // but not for size-only changes. Even if this is the second call, it's fine.
                     state.niri.output_resized(&output);
                 }
-                WinitEvent::Input(event) => {
-                    let needs_touch_frame = matches!(
-                        event,
-                        smithay::backend::input::InputEvent::TouchDown { .. }
-                            | smithay::backend::input::InputEvent::TouchMotion { .. }
-                            | smithay::backend::input::InputEvent::TouchUp { .. }
-                    );
-                    state.process_input_event(event);
-                    if needs_touch_frame {
-                        if let Some(handle) = state.niri.seat.get_touch() {
-                            handle.frame(state);
-                        }
-                    }
-                }
+                WinitEvent::Input(event) => state.process_input_event(event),
                 WinitEvent::Focus(false) => {
                     // Lost focus. Reset key pressed (like alt or windows key)
                     state.release_held_inputs(InputTime::now());
