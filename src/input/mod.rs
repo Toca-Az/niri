@@ -4971,6 +4971,11 @@ impl State {
         &self,
         evt: &impl AbsolutePositionEvent<I>,
     ) -> Option<Point<f64, Logical>> {
+        if matches!(self.backend, crate::backend::Backend::Winit(_)) {
+            let output = self.niri.output_for_touch()?;
+            let output_geo = self.niri.global_space.output_geometry(output).unwrap();
+            return Some(evt.position_transformed(output_geo.size) + output_geo.loc.to_f64());
+        }
         self.compute_absolute_location(evt, self.niri.output_for_touch())
     }
 
@@ -5090,6 +5095,40 @@ impl State {
             self.niri.focus_layer_surface_if_on_demand(under.layer);
         };
 
+        let emulate_pointer = !handle.is_grabbed()
+            && self.niri.emulated_touch_slot.is_none()
+            && under
+                .surface
+                .as_ref()
+                .is_some_and(|(surf, _)| !handle.has_touch_for_surface(surf));
+
+        if emulate_pointer {
+            if let Some(pointer) = self.niri.seat.get_pointer() {
+                self.niri.emulated_touch_slot = Some(slot);
+                pointer.motion(
+                    self,
+                    under.surface,
+                    &MotionEvent {
+                        location: pos,
+                        serial,
+                        time: evt.time(),
+                    },
+                );
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button: 0x110,
+                        state: ButtonState::Pressed,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: evt.time(),
+                    },
+                );
+                pointer.frame(self);
+                self.niri.pointer_visibility = PointerVisibility::Disabled;
+                return;
+            }
+        }
+
         handle.down(
             self,
             under.surface,
@@ -5119,6 +5158,22 @@ impl State {
         }
 
         let serial = SERIAL_COUNTER.next_serial();
+        if self.niri.emulated_touch_slot == Some(slot) {
+            self.niri.emulated_touch_slot = None;
+            if let Some(pointer) = self.niri.seat.get_pointer() {
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button: 0x110,
+                        state: ButtonState::Released,
+                        serial,
+                        time: evt.time(),
+                    },
+                );
+                pointer.frame(self);
+            }
+            return;
+        }
         handle.up(
             self,
             &UpEvent {
@@ -5148,6 +5203,21 @@ impl State {
         }
 
         let under = self.niri.contents_under(pos);
+        if self.niri.emulated_touch_slot == Some(slot) {
+            if let Some(pointer) = self.niri.seat.get_pointer() {
+                pointer.motion(
+                    self,
+                    under.surface,
+                    &MotionEvent {
+                        location: pos,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: evt.time(),
+                    },
+                );
+                pointer.frame(self);
+            }
+            return;
+        }
         handle.motion(
             self,
             under.surface,
@@ -5176,6 +5246,20 @@ impl State {
         handle.frame(self);
     }
     fn on_touch_cancel<I: InputBackend>(&mut self, _evt: I::TouchCancelEvent) {
+        if self.niri.emulated_touch_slot.take().is_some() {
+            if let Some(pointer) = self.niri.seat.get_pointer() {
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button: 0x110,
+                        state: ButtonState::Released,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: InputTime::now(),
+                    },
+                );
+                pointer.frame(self);
+            }
+        }
         let Some(handle) = self.niri.seat.get_touch() else {
             return;
         };
