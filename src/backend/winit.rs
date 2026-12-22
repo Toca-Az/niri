@@ -9,7 +9,7 @@ use niri_config::{Config, OutputName};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
 use smithay::backend::egl::EGLDevice;
-use smithay::backend::input::InputTime;
+use smithay::backend::input::{InputEvent, InputTime};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::{Color32F, DebugFlags, ImportDma, ImportEgl, Renderer};
@@ -20,7 +20,7 @@ use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::platform::wayland::WindowAttributesWayland;
-use smithay::reexports::winit::window::WindowAttributes;
+use smithay::reexports::winit::window::{CursorGrabMode, WindowAttributes};
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal};
 use smithay::wayland::presentation::Refresh;
 
@@ -40,6 +40,7 @@ pub struct Winit {
     #[cfg(feature = "xdp-gnome-screencast")]
     gbm_device: Option<smithay::backend::allocator::gbm::GbmDevice<smithay::utils::DeviceFd>>,
     ipc_outputs: Arc<Mutex<IpcOutputMap>>,
+    cursor_grab_mode: CursorGrabMode,
 }
 
 impl Winit {
@@ -153,7 +154,17 @@ impl Winit {
                     // but not for size-only changes. Even if this is the second call, it's fine.
                     state.niri.output_resized(&output);
                 }
-                WinitEvent::Input(event) => state.process_input_event(event),
+                WinitEvent::Input(event) => {
+                    // Host compositors may emit both absolute and relative motion events.
+                    // Keep them mutually exclusive based on whether the winit pointer is locked.
+                    let locked = state.backend.winit().cursor_grab_mode == CursorGrabMode::Locked;
+                    match event {
+                        InputEvent::PointerMotion { .. } if !locked => return,
+                        InputEvent::PointerMotionAbsolute { .. } if locked => return,
+                        _ => {}
+                    }
+                    state.process_input_event(event);
+                }
                 WinitEvent::Focus(false) => {
                     // Lost focus. Reset key pressed (like alt or windows key)
                     state.release_held_inputs(InputTime::now());
@@ -161,8 +172,10 @@ impl Winit {
                     if let Some(keyboard) = state.niri.seat.get_keyboard() {
                         keyboard.release_source(state, KeyboardSource::MAIN);
                     }
+
+                    state.backend.winit().set_cursor_grab(CursorGrabMode::None);
                 }
-                WinitEvent::Focus(true) => (),
+                WinitEvent::Focus(true) => state.sync_winit_pointer_grab(),
                 WinitEvent::Redraw => {
                     state.niri.queue_redraw(&state.backend.winit().output);
 
@@ -187,6 +200,7 @@ impl Winit {
             #[cfg(feature = "xdp-gnome-screencast")]
             gbm_device: None,
             ipc_outputs,
+            cursor_grab_mode: CursorGrabMode::None,
         })
     }
 
@@ -456,5 +470,15 @@ impl Winit {
 
     pub fn set_cursor_visible(&self, visible: bool) {
         self.backend.window().set_cursor_visible(visible);
+    }
+
+    pub fn set_cursor_grab(&mut self, mode: CursorGrabMode) {
+        if self.cursor_grab_mode == mode {
+            return;
+        }
+        match self.backend.window().set_cursor_grab(mode) {
+            Ok(()) => self.cursor_grab_mode = mode,
+            Err(err) => debug!("failed setting winit cursor grab to {mode:?}: {err:?}"),
+        }
     }
 }

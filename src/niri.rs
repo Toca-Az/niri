@@ -1091,7 +1091,7 @@ impl State {
         );
         pointer.frame(self);
 
-        self.niri.maybe_activate_pointer_constraint();
+        self.maybe_activate_pointer_constraint();
 
         // We do not show the pointer on programmatic or keyboard movement.
 
@@ -1324,7 +1324,7 @@ impl State {
             },
         );
 
-        self.niri.maybe_activate_pointer_constraint();
+        self.maybe_activate_pointer_constraint();
 
         true
     }
@@ -1337,6 +1337,18 @@ impl State {
 
         let geo = self.niri.global_space.output_geometry(output).unwrap();
         self.move_cursor(center(geo).to_f64());
+    }
+
+    pub fn maybe_activate_pointer_constraint(&mut self) {
+        self.niri.maybe_activate_pointer_constraint();
+        self.sync_winit_pointer_grab();
+    }
+
+    pub fn sync_winit_pointer_grab(&mut self) {
+        if let Backend::Winit(winit) = &mut self.backend {
+            let mode = self.niri.desired_winit_cursor_grab();
+            winit.set_cursor_grab(mode);
+        }
     }
 
     pub fn refresh_popup_grab(&mut self) {
@@ -7650,6 +7662,33 @@ impl Niri {
 
             constraint.activate();
         });
+    }
+
+    pub fn desired_winit_cursor_grab(&self) -> smithay::reexports::winit::window::CursorGrabMode {
+        use smithay::reexports::winit::window::CursorGrabMode;
+        use smithay::wayland::pointer_constraints::PointerConstraint;
+
+        let Some((surface, _surface_loc)) = &self.pointer_contents.surface else {
+            return CursorGrabMode::None;
+        };
+
+        let pointer = self.seat.get_pointer().unwrap();
+        if Some(surface) != pointer.current_focus().as_ref() {
+            return CursorGrabMode::None;
+        }
+
+        let mut mode = CursorGrabMode::None;
+        with_pointer_constraint(surface, &pointer, |constraint| {
+            let Some(constraint) = constraint else { return };
+            if !constraint.is_active() {
+                return;
+            }
+            mode = match &*constraint {
+                PointerConstraint::Locked(_) => CursorGrabMode::Locked,
+                PointerConstraint::Confined(_) => CursorGrabMode::Confined,
+            };
+        });
+        mode
     }
 
     pub fn focus_layer_surface_if_on_demand(&mut self, surface: Option<LayerSurface>) {

@@ -3307,7 +3307,7 @@ impl State {
         }
 
         // Activate a new confinement if necessary.
-        self.niri.maybe_activate_pointer_constraint();
+        self.maybe_activate_pointer_constraint();
 
         // Inform the layout of an ongoing DnD operation.
         let is_dnd_grab = pointer
@@ -3400,7 +3400,7 @@ impl State {
             self.niri.pointer_inside_hot_corner = true;
         }
 
-        self.niri.maybe_activate_pointer_constraint();
+        self.maybe_activate_pointer_constraint();
 
         // We moved the pointer, show it.
         self.niri.pointer_visibility = PointerVisibility::Visible;

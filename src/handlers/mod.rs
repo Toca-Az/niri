@@ -143,7 +143,7 @@ impl PointerConstraintsHandler for State {
         // activating a new one.
         self.refresh_pointer_contents();
 
-        self.niri.maybe_activate_pointer_constraint();
+        self.maybe_activate_pointer_constraint();
     }
 
     fn cursor_position_hint(
@@ -200,6 +200,8 @@ impl PointerConstraintsHandler for State {
         pointer: &PointerHandle<Self>,
         reason: ConstraintRemove,
     ) {
+        self.sync_winit_pointer_grab();
+
         // Since a pointer constraint is broken when a surface loses pointer focus, and one surface
         // can only have a single pointer constraint at once, assume there can be only one
         // constraint active at once, and therefore the global position hint should come from that
